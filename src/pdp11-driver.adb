@@ -14,7 +14,6 @@ with Pdp11.Config;
 with Pdp11.Devices.Loader;
 with Pdp11.Images;
 with Pdp11.Options;
-with Pdp11.Paths;
 with Pdp11.Tests;
 with Pdp11.Tools;
 
@@ -76,12 +75,6 @@ begin
          Pdp11.Tools.Disk_Write ("RF11", Disk_File, Object_File, Start_Offset);
       end;
       return;
-   end if;
-
-   if not Ada.Directories.Exists (".pdp11-config") then
-      Ada.Directories.Copy_File
-        (Source_Name => Pdp11.Paths.Config_File ("init.pdp11"),
-         Target_Name => ".pdp11-config");
    end if;
 
    Pdp11.Config.Load_Configuration (".pdp11-config");

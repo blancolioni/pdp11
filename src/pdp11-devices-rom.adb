@@ -2,8 +2,6 @@ with Ada.Directories;
 
 with WL.Binary_IO;
 
-with Pdp11.Paths;
-
 package body Pdp11.Devices.ROM is
 
    subtype Parent is Pdp11.Devices.Instance;
@@ -64,12 +62,9 @@ package body Pdp11.Devices.ROM is
       File : File_Type;
       Base        : constant Word_16 := Command.Argument (1);
       Local_Path  : constant String := Command.Argument (2);
-      Config_Path : constant String := Pdp11.Paths.Config_File (Local_Path);
       Path        : constant String :=
                       (if Ada.Directories.Exists (Local_Path)
                        then Local_Path
-                       elsif Ada.Directories.Exists (Config_Path)
-                       then Config_Path
                        else (raise Constraint_Error with
                          "cannot find ROM file: " & Local_Path));
    begin
