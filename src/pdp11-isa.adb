@@ -33,15 +33,15 @@ package body Pdp11.ISA is
        * 2 ** Offset);
 
    To_Dbl_Op : constant array (Word_16 range 1 .. 6) of Instruction_Type :=
-                 (1 => I_MOV,
+                 [1 => I_MOV,
                   2 => I_CMP,
                   3 => I_BIT,
                   4 => I_BIC,
                   5 => I_BIS,
-                  6 => I_ADD);
+                  6 => I_ADD];
 
    To_Sng_Op : constant array (Word_16 range 0 .. 15) of Instruction_Type :=
-                 (0 => I_CLR,
+                 [0 => I_CLR,
                   1 => I_COM,
                   2 => I_INC,
                   3 => I_DEC,
@@ -56,28 +56,28 @@ package body Pdp11.ISA is
                   12 => I_MARK,
                   13 => I_MFPI,
                   14 => I_MTPI,
-                  15 => I_SXT);
+                  15 => I_SXT];
 
    To_Br_Op            : constant array (Boolean, Word_16 range 0 .. 7)
      of Instruction_Type
-       := (False =>
-               (0 => I_BR,
+       := [False =>
+               [0 => I_BR,
                 1 => I_BEQ,
                 2 => I_BLT,
                 3 => I_BLE,
                 4 => I_BMI,
                 5 => I_BLOS,
                 6 => I_BVS,
-                7 => I_BCS),
+                7 => I_BCS],
            True  =>
-               (0 => I_BR,
+               [0 => I_BR,
                 1 => I_BNE,
                 2 => I_BGE,
                 3 => I_BGT,
                 4 => I_BPL,
                 5 => I_BHI,
                 6 => I_BVC,
-                7 => I_BCC));
+                7 => I_BCC]];
 
    function To_Floating_Point_Format_1
      (Opcode : Word_16;
@@ -140,14 +140,19 @@ package body Pdp11.ISA is
          end if;
          Rec.Src := Operand (IR, 6);
          Rec.Dst := Operand (IR, 0);
+      elsif Sng_Opcode = 3 and then Word_Op then
+         Rec.Instruction := I_SWAB;
+         Rec.Dst := Operand (IR, 0);
+      elsif Bits (IR, 9, 15) in 8#070# .. 8#074# then
+         Rec.Instruction :=
+           Get_Instruction (Bits (IR, 9, 15) - 8#070#, I_MUL, 0, 2);
+         Rec.Src.Register := Register_Index (Bits (IR, 6, 8));
+         Rec.Dst := Operand (IR, 0);
       elsif Sng_Opcode in 8#50# .. 8#63# then
          Rec.Instruction := To_Sng_Op (Sng_Opcode - 40);
          Rec.Word := Word_Op;
          Rec.Dst := Operand (IR, 0);
-      elsif Sng_Opcode in 8#64# .. 8#67#
-        and then (Bits (IR, 15, 15) = 1
-                  or else Sng_Opcode > 8#64#)
-      then
+      elsif Sng_Opcode in 8#64# .. 8#67# then
          if Bits (IR, 15, 15) = 0 then
             Rec.Instruction := Get_Instruction (Sng_Opcode - 8#64#,
                                                 I_MARK, 0, 1);
@@ -179,6 +184,9 @@ package body Pdp11.ISA is
                   Rec.Undefined := True;
             end case;
          end;
+      elsif IR in 8#104000# .. 8#104777# then
+         Rec.Instruction := (if IR < 8#104400# then I_EMT else I_TRAP);
+         Rec.Offset := Word_8 (IR mod 256);
       elsif IR in 8#077000# .. 8#077777# then
          Rec.Instruction := I_SOB;
          Rec.Src.Register := Register_Index (Bits (IR, 6, 8));
@@ -214,7 +222,7 @@ package body Pdp11.ISA is
            (Instruction => Get_Instruction (IR, I_CLRF, 6, 7),
             F_Operand   => Operand (IR, 0),
             others      => <>);
-      elsif IR in 8#170300# .. 8#170377# then
+      elsif IR in 8#107100# .. 8#107177# then
          Rec := Instruction_Record'
            (Instruction => I_INVF,
             F_Operand   => Operand (IR, 0),
@@ -358,6 +366,8 @@ package body Pdp11.ISA is
               (Instruction_Type'Pos (Rec.Instruction)
                - Instruction_Type'Pos
                  (Register_Double_Operand_Instruction'First));
+         when I_SWAB =>
+            return 8#000300# + Encode (Rec.Dst, 0);
          when Branch_Instruction =>
             if Rec.Instruction >= I_BNE then
                return Br
@@ -427,7 +437,7 @@ package body Pdp11.ISA is
               * 64
               + Encode (Rec.F_Operand,  0);
          when I_INVF =>
-            return 8#170300# + Encode (Rec.F_Operand, 0);
+            return 8#107100# + Encode (Rec.F_Operand, 0);
          when Vector_F1 =>
             return 8#007000#
             + Get_Opcode (Rec.Instruction, Vector_F1'First, 8)

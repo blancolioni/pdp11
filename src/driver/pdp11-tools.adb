@@ -28,7 +28,7 @@ package body Pdp11.Tools is
    is
       pragma Unreferenced (Disk_Type);
    begin
-      Disk_Image := (others => 0);
+      Disk_Image := [others => 0];
       Save_Disk (Disk_Image_Path);
    end Create_Disk_Image;
 

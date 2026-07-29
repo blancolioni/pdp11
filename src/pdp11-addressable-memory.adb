@@ -60,8 +60,8 @@ package body Pdp11.Addressable.Memory is
    is
    begin
       This.Installed_Devices :=
-        (others => (0, null));
-      This.Device_Map := (others => 0);
+        [others => (0, null)];
+      This.Device_Map := [others => 0];
    end Clear_Devices;
 
    ------------

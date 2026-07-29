@@ -38,7 +38,7 @@ private
      new Root_Addressable_Type with
       record
          Installed_Devices   : Installed_Device_Array;
-         Device_Map          : Device_Address_Map := (others => 0);
+         Device_Map          : Device_Address_Map := [others => 0];
       end record;
 
    overriding procedure Get_Word_16

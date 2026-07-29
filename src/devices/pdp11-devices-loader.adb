@@ -4,8 +4,10 @@ with Pdp11.Devices.Command_Line.Parse;
 with Pdp11.Devices.Line_Clock;
 with Pdp11.Devices.RAM;
 with Pdp11.Devices.RF11;
+with Pdp11.Devices.RL01;
 with Pdp11.Devices.ROM;
 with Pdp11.Devices.TTY;
+with Pdp11.Devices.VIC_II;
 
 package body Pdp11.Devices.Loader is
 
@@ -47,6 +49,9 @@ begin
    Register ("line-clock", Pdp11.Devices.Line_Clock.Load'Access);
    Register ("ram", Pdp11.Devices.RAM.Load'Access);
    Register ("rf11", Pdp11.Devices.RF11.Load'Access);
+   Register ("rl01", Pdp11.Devices.RL01.Load'Access);
+   Register ("rl02", Pdp11.Devices.RL01.Load'Access);
    Register ("rom", Pdp11.Devices.ROM.Load'Access);
    Register ("tty", Pdp11.Devices.TTY.Load'Access);
+   Register ("vic-ii", Pdp11.Devices.VIC_II.Load'Access);
 end Pdp11.Devices.Loader;

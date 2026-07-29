@@ -91,10 +91,10 @@ private
      and Pdp11.Devices.Device_Manager with
       record
          Rs                  : Register_Array :=
-                                 (0, 1, 2, 3, 4, 5, 6, 7);
-         ACs                 : Float_Register_Array := (others => 0.0);
+                                 [0, 1, 2, 3, 4, 5, 6, 7];
+         ACs                 : Float_Register_Array := [others => 0.0];
          VRs                 : Vector_Register_Array :=
-                                 (others => (others => 0.0));
+                                 [others => (others => 0.0)];
          Devices             : Device_Lists.List;
          Started             : Boolean := False;
          Waiting             : Boolean := False;

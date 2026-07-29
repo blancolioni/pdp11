@@ -1,3 +1,4 @@
+with Ada.Characters.Latin_1;
 with Ada.Text_IO;
 
 package body Pdp11.Devices.TTY is
@@ -8,6 +9,8 @@ package body Pdp11.Devices.TTY is
 
    Characters_Per_Second  : constant := 10.0;
    Character_Output_Delay : constant := 1.0e6 / Characters_Per_Second;
+
+   Reader_Poll_Interval   : constant := 10_000.0;
 
    Reader_Busy_Bit   : constant := 11;
    Reader_Done_Bit   : constant := 7;
@@ -38,6 +41,7 @@ package body Pdp11.Devices.TTY is
          Writer_Maint  : Boolean := False;
          Writer_Buffer : Word_8  := 0;
          Writer_Wait   : ISA.Microsecond_Duration := 0.0;
+         Reader_Poll   : ISA.Microsecond_Duration := 0.0;
       end record;
 
    overriding function Name (This : Instance) return String
@@ -77,6 +81,7 @@ package body Pdp11.Devices.TTY is
             Value := Flag (This.Reader_Busy, Reader_Busy_Bit - 8);
          when 2 =>
             Value := This.Reader_Buffer;
+            This.Reader_Done := False;
          when 3 =>
             Value := 0;
          when 4 =>
@@ -169,6 +174,29 @@ package body Pdp11.Devices.TTY is
          else
             This.Writer_Wait := This.Writer_Wait - Elapsed;
          end if;
+      end if;
+
+      if This.Reader_Poll > Elapsed then
+         This.Reader_Poll := This.Reader_Poll - Elapsed;
+      elsif not This.Reader_Done then
+         This.Reader_Poll := Reader_Poll_Interval;
+         declare
+            Ch        : Character;
+            Available : Boolean;
+         begin
+            Ada.Text_IO.Get_Immediate (Ch, Available);
+            if Available then
+               if Ch = Ada.Characters.Latin_1.LF then
+                  Ch := Ada.Characters.Latin_1.CR;
+               end if;
+               This.Reader_Buffer := Character'Pos (Ch);
+               This.Reader_Done := True;
+            end if;
+         exception
+            when others =>
+               --  end of input: leave the reader idle
+               null;
+         end;
       end if;
    end Tick;
 

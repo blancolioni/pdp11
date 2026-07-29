@@ -80,10 +80,23 @@ package body Pdp11.Machine is
       Word     : Boolean;
       Value    : Word_16);
 
-   procedure Set_VC
-     (This    : in out Instance'Class;
-      Word     : Boolean;
-      X, Y, Z  : Word_16);
+   --  arithmetic V and C flags; Src/Dst are the operand values and
+   --  Result the modular sum or difference
+
+   procedure Set_Add_VC
+     (This             : in out Instance'Class;
+      Word             : Boolean;
+      Src, Dst, Result : Word_16);
+
+   procedure Set_Sub_VC
+     (This             : in out Instance'Class;
+      Word             : Boolean;
+      Src, Dst, Result : Word_16);
+
+   procedure Set_Cmp_VC
+     (This             : in out Instance'Class;
+      Word             : Boolean;
+      Src, Dst, Result : Word_16);
 
    procedure Double_Operand
      (This    : in out Instance'Class;
@@ -264,6 +277,7 @@ package body Pdp11.Machine is
         Pdp11.Addressable.Memory.Root_Memory_Type'Class)
    is
    begin
+      This.Start_Time := Ada.Calendar.Clock;
       This.Memory := Pdp11.Addressable.Memory.Memory_Reference (Memory);
    end Create;
 
@@ -337,7 +351,7 @@ package body Pdp11.Machine is
                Z : constant Word_16 := X - Y;
             begin
                This.Set_NZ (Word, Z);
-               This.Set_VC (Word, X, (not Y + 1), Z);
+               This.Set_Cmp_VC (Word, X, Y, Z);
             end;
 
          when I_BIT =>
@@ -372,7 +386,7 @@ package body Pdp11.Machine is
             begin
                Store (Z);
                This.Set_NZ (Word, Z);
-               This.Set_VC (Word, X, Y, Z);
+               This.Set_Add_VC (Word, X, Y, Z);
             end;
 
          when I_SUB =>
@@ -381,7 +395,7 @@ package body Pdp11.Machine is
             begin
                Store (Z);
                This.Set_NZ (Word, Z);
-               This.Set_VC (Word, X, (not Y) + 1, Z);
+               This.Set_Sub_VC (Word, X, Y, Z);
             end;
       end case;
       This.Current_Timing := This.Current_Timing + Timing;
@@ -500,10 +514,10 @@ package body Pdp11.Machine is
       is (if Set then Ch else '-');
 
    begin
-      return (Img ('N', This.N),
+      return [Img ('N', This.N),
               Img ('Z', This.Z),
               Img ('V', This.V),
-              Img ('C', This.C));
+              Img ('C', This.C)];
    end Flags_Image;
 
    --------------------
@@ -992,7 +1006,7 @@ package body Pdp11.Machine is
 
          when Register_Double_Operand_Instruction =>
             This.Register_Double_Operand
-              (Rec.Instruction, Rec.Src, Rec.Dst.Register);
+              (Rec.Instruction, Rec.Dst, Rec.Src.Register);
 
          when Single_Operand_Instruction =>
             This.Single_Operand (Rec.Instruction, Rec.Word, Rec.Dst);
@@ -1105,7 +1119,6 @@ package body Pdp11.Machine is
             This.Set_Word_16 (Address_Type (SP), This.Get_PS);
             SP := SP - 2;
             This.Set_Word_16 (Address_Type (SP), PC);
-            This.Set_Word_16 (Address_Type (SP), PC);
             This.Get_Word_16 (8#30#, PC);
             declare
                PS : Word_16;
@@ -1204,30 +1217,162 @@ package body Pdp11.Machine is
       Dst     : Pdp11.ISA.Register_Index)
    is
       use Pdp11.ISA;
-      T32 : Word_32;
+
+      function To_Signed (W : Word_16) return Long_Long_Integer
+      is (if W >= 2 ** 15
+          then Long_Long_Integer (W) - 2 ** 16
+          else Long_Long_Integer (W));
+
+      function To_Signed (W : Word_32) return Long_Long_Integer
+      is (if W >= 2 ** 31
+          then Long_Long_Integer (W) - 2 ** 32
+          else Long_Long_Integer (W));
+
+      function To_Word_16 (X : Long_Long_Integer) return Word_16
+      is (Word_16 (X mod 2 ** 16));
+
+      Low_Register : constant Register_Index :=
+                       (if Dst mod 2 = 0 then Dst + 1 else Dst);
+
    begin
       case Op is
          when I_MUL =>
-            T32 := Word_32 (This.Rs (Dst))
-              * Word_32 (This.Get_Operand_Value (Src, True));
-            This.Rs (Dst) := Word_16 (T32 mod 65536);
-            if Dst mod 2 = 0 then
-               This.Rs (Dst + 1) := Word_16 (T32 / 65536);
-            end if;
-            This.N := T32 >= 2 ** 31;
-            This.Z := T32 = 0;
-            This.C := T32 in 2 ** 15 .. 2 ** 32 - 2 ** 15;
+            declare
+               Product : constant Long_Long_Integer :=
+                           To_Signed (This.Rs (Dst))
+                           * To_Signed (This.Get_Operand_Value (Src, True));
+               T32     : constant Word_32 :=
+                           Word_32 (Product mod 2 ** 32);
+            begin
+               if Dst mod 2 = 0 then
+                  This.Rs (Dst) := Word_16 (T32 / 65536);
+                  This.Rs (Dst + 1) := Word_16 (T32 mod 65536);
+               else
+                  This.Rs (Dst) := Word_16 (T32 mod 65536);
+               end if;
+               This.N := Product < 0;
+               This.Z := Product = 0;
+               This.V := False;
+               This.C := Product not in -2 ** 15 .. 2 ** 15 - 1;
+            end;
+
          when I_DIV =>
-            null;
+            declare
+               Divisor  : constant Long_Long_Integer :=
+                            To_Signed
+                              (This.Get_Operand_Value (Src, True));
+               Dividend : constant Long_Long_Integer :=
+                            To_Signed
+                              (Word_32 (This.Rs (Dst)) * 65536
+                               + Word_32 (This.Rs (Low_Register)));
+            begin
+               if Divisor = 0 then
+                  This.V := True;
+                  This.C := True;
+               else
+                  declare
+                     Quotient  : constant Long_Long_Integer :=
+                                   Dividend / Divisor;
+                     Remainder : constant Long_Long_Integer :=
+                                   Dividend rem Divisor;
+                  begin
+                     This.C := False;
+                     if Quotient not in -2 ** 15 .. 2 ** 15 - 1 then
+                        This.V := True;
+                     else
+                        This.Rs (Dst) := To_Word_16 (Quotient);
+                        This.Rs (Low_Register) := To_Word_16 (Remainder);
+                        This.N := Quotient < 0;
+                        This.Z := Quotient = 0;
+                        This.V := False;
+                     end if;
+                  end;
+               end if;
+            end;
 
          when I_ASH =>
-            null;
+            declare
+               Count : constant Word_16 :=
+                         This.Get_Operand_Value (Src, True) mod 64;
+               Shift : constant Integer :=
+                         (if Count >= 32
+                          then Integer (Count) - 64
+                          else Integer (Count));
+               V     : Word_16 := This.Rs (Dst);
+               Sign  : constant Boolean := V >= 2 ** 15;
+            begin
+               if Shift >= 0 then
+                  for I in 1 .. Shift loop
+                     This.C := V >= 2 ** 15;
+                     V := V * 2;
+                  end loop;
+               else
+                  for I in 1 .. -Shift loop
+                     This.C := V mod 2 = 1;
+                     V := V / 2 + (V and 16#8000#);
+                  end loop;
+               end if;
+               This.Rs (Dst) := V;
+               This.Set_NZ (True, V);
+               This.V := Sign /= (V >= 2 ** 15);
+            end;
 
          when I_ASHC =>
-            null;
+            declare
+               Count : constant Word_16 :=
+                         This.Get_Operand_Value (Src, True) mod 64;
+               Shift : constant Integer :=
+                         (if Count >= 32
+                          then Integer (Count) - 64
+                          else Integer (Count));
+               V     : Word_32 :=
+                         Word_32 (This.Rs (Dst)) * 65536
+                         + Word_32 (This.Rs (Low_Register));
+               Sign  : constant Boolean := V >= 2 ** 31;
+            begin
+               if Shift >= 0 then
+                  for I in 1 .. Shift loop
+                     This.C := V >= 2 ** 31;
+                     V := V * 2;
+                  end loop;
+               else
+                  for I in 1 .. -Shift loop
+                     This.C := V mod 2 = 1;
+                     V := V / 2 + (V and 16#8000_0000#);
+                  end loop;
+               end if;
+               This.Rs (Dst) := Word_16 (V / 65536);
+               This.Rs (Low_Register) := Word_16 (V mod 65536);
+               This.N := V >= 2 ** 31;
+               This.Z := V = 0;
+               This.V := Sign /= (V >= 2 ** 31);
+            end;
 
          when I_XOR =>
-            null;
+            declare
+               X : constant Word_16 := This.Rs (Dst);
+            begin
+               if Is_Register_Operand (Src) then
+                  declare
+                     Z : constant Word_16 := This.Rs (Src.Register) xor X;
+                  begin
+                     This.Rs (Src.Register) := Z;
+                     This.Set_NZ (True, Z);
+                  end;
+               else
+                  declare
+                     A : constant Address_Type :=
+                           This.Get_Operand_Address (Src, True);
+                     Y : Word_16;
+                  begin
+                     This.Get_Word_16 (A, Y);
+                     Y := Y xor X;
+                     This.Set_Word_16 (A, Y);
+                     This.Set_NZ (True, Y);
+                  end;
+               end if;
+               This.V := False;
+            end;
       end case;
 
    end Register_Double_Operand;
@@ -1392,24 +1537,62 @@ package body Pdp11.Machine is
    -- Set_VC --
    ------------
 
-   procedure Set_VC
-     (This    : in out Instance'Class;
-      Word     : Boolean;
-      X, Y, Z  : Word_16)
+   ----------------
+   -- Set_Add_VC --
+   ----------------
+
+   procedure Set_Add_VC
+     (This             : in out Instance'Class;
+      Word             : Boolean;
+      Src, Dst, Result : Word_16)
    is
       function Negative (V : Word_16) return Boolean
       is (if Word then V / 2 ** 15 = 1 else V mod 256 / 128 = 1);
-
-      XN : constant Boolean := Negative (X);
-      YN : constant Boolean := Negative (Y);
-      ZN : constant Boolean := Negative (Z);
-
    begin
-      This.V := XN = YN and then XN /= ZN;
+      This.V := Negative (Src) = Negative (Dst)
+        and then Negative (Result) /= Negative (Src);
       This.C :=
-        (if Word then (2 ** 16 - 1) - X > Y
-         else (2 ** 8 - 1) - (X mod 256) > (Y mod 256));
-   end Set_VC;
+        (if Word then Result < Src
+         else Result mod 256 < Src mod 256);
+   end Set_Add_VC;
+
+   ----------------
+   -- Set_Cmp_VC --
+   ----------------
+
+   procedure Set_Cmp_VC
+     (This             : in out Instance'Class;
+      Word             : Boolean;
+      Src, Dst, Result : Word_16)
+   is
+      function Negative (V : Word_16) return Boolean
+      is (if Word then V / 2 ** 15 = 1 else V mod 256 / 128 = 1);
+   begin
+      This.V := Negative (Src) /= Negative (Dst)
+        and then Negative (Result) = Negative (Dst);
+      This.C :=
+        (if Word then Src < Dst
+         else Src mod 256 < Dst mod 256);
+   end Set_Cmp_VC;
+
+   ----------------
+   -- Set_Sub_VC --
+   ----------------
+
+   procedure Set_Sub_VC
+     (This             : in out Instance'Class;
+      Word             : Boolean;
+      Src, Dst, Result : Word_16)
+   is
+      function Negative (V : Word_16) return Boolean
+      is (if Word then V / 2 ** 15 = 1 else V mod 256 / 128 = 1);
+   begin
+      This.V := Negative (Src) /= Negative (Dst)
+        and then Negative (Result) = Negative (Src);
+      This.C :=
+        (if Word then Dst < Src
+         else Dst mod 256 < Src mod 256);
+   end Set_Sub_VC;
 
    ------------------------------
    -- Set_Vector_Operand_Value --
@@ -1500,7 +1683,8 @@ package body Pdp11.Machine is
       Timing   : constant Microsecond_Duration :=
                    Dst_Operand_Timing (Op, Dst);
       Dst_Addr : constant Address_Type :=
-                   (if Is_Register_Operand (Dst) then 0
+                   (if Is_Register_Operand (Dst) or else Op = I_MARK
+                    then 0
                     else This.Get_Operand_Address (Dst, Word));
       Y        : Word_16 := This.Rs (Dst.Register);
 
@@ -1550,34 +1734,77 @@ package body Pdp11.Machine is
 
    begin
 
-      if not Is_Register_Operand (Dst) then
+      if not Is_Register_Operand (Dst) and then Op /= I_MARK then
          This.Get_Word_16 (Dst_Addr, Y);
       end if;
 
       case Op is
          when I_CLR =>
             Result (0);
+            This.V := False;
+            This.C := False;
 
          when I_COM =>
             Result (not Y);
+            This.V := False;
+            This.C := True;
 
          when I_INC =>
             Result (Y + 1);
+            This.V :=
+              (if Word then Y = 16#7FFF# else Y mod 256 = 16#7F#);
 
          when I_DEC =>
             Result (Y - 1);
+            This.V :=
+              (if Word then Y = 16#8000# else Y mod 256 = 16#80#);
 
          when I_NEG =>
-            Result ((not Y) + 1);
+            declare
+               Z : constant Word_16 := (not Y) + 1;
+            begin
+               Result (Z);
+               if Word then
+                  This.V := Z = 16#8000#;
+                  This.C := Z /= 0;
+               else
+                  This.V := Z mod 256 = 16#80#;
+                  This.C := Z mod 256 /= 0;
+               end if;
+            end;
 
          when I_ADC =>
-            Result (Y + Boolean'Pos (This.C));
+            declare
+               Carry : constant Boolean := This.C;
+            begin
+               Result (Y + Boolean'Pos (Carry));
+               if Word then
+                  This.V := Carry and then Y = 16#7FFF#;
+                  This.C := Carry and then Y = 16#FFFF#;
+               else
+                  This.V := Carry and then Y mod 256 = 16#7F#;
+                  This.C := Carry and then Y mod 256 = 16#FF#;
+               end if;
+            end;
 
          when I_SBC =>
-            Result (Y - Boolean'Pos (This.C));
+            declare
+               Carry : constant Boolean := This.C;
+            begin
+               Result (Y - Boolean'Pos (Carry));
+               if Word then
+                  This.V := Y = 16#8000#;
+                  This.C := Carry and then Y = 0;
+               else
+                  This.V := Y mod 256 = 16#80#;
+                  This.C := Carry and then Y mod 256 = 0;
+               end if;
+            end;
 
          when I_TST =>
             Result (Y, Store => False);
+            This.V := False;
+            This.C := False;
 
          when I_ROR =>
             declare
@@ -1588,6 +1815,7 @@ package body Pdp11.Machine is
             begin
                Result (C + Y / 2);
                This.C := Y mod 2 = 1;
+               This.V := This.N xor This.C;
             end;
 
          when I_ROL =>
@@ -1601,37 +1829,77 @@ package body Pdp11.Machine is
                else
                   This.C := Y mod 256 >= 128;
                end if;
+               This.V := This.N xor This.C;
             end;
 
          when I_ASR =>
-            Result (Y / 2);
+            Result
+              (if Word
+               then Y / 2 + (Y and 16#8000#)
+               else (Y mod 256) / 2 + (Y and 16#80#));
+            This.C := Y mod 2 = 1;
+            This.V := This.N xor This.C;
 
          when I_ASL =>
             Result (Y * 2);
+            This.C := (if Word then Y >= 32768 else Y mod 256 >= 128);
+            This.V := This.N xor This.C;
 
          when I_MARK =>
-            null;
+            declare
+               NN : constant Word_16 := Pdp11.ISA.Encode (Dst, 0) mod 64;
+               SP : Word_16 renames This.Rs (6);
+               PC : Word_16 renames This.Rs (7);
+               R5 : Word_16 renames This.Rs (5);
+            begin
+               SP := PC + 2 * NN;
+               PC := R5;
+               This.Get_Word_16 (Address_Type (SP), R5);
+               SP := SP + 2;
+            end;
 
          when I_MTPS =>
             This.Set_PS (Y);
 
-         when I_MFPI =>
-            null;
+         when I_MFPI | I_MFPD =>
+            --  no separate address spaces: previous space = current space
+            declare
+               SP : Word_16 renames This.Rs (6);
+            begin
+               Result (Y, Store => False);
+               SP := SP - 2;
+               This.Set_Word_16 (Address_Type (SP), Y);
+            end;
 
-         when I_MFPD =>
-            null;
-
-         when I_MTPI =>
-            null;
-
-         when I_MTPD =>
-            null;
+         when I_MTPI | I_MTPD =>
+            --  no separate address spaces: previous space = current space
+            declare
+               SP : Word_16 renames This.Rs (6);
+               V  : Word_16;
+            begin
+               This.Get_Word_16 (Address_Type (SP), V);
+               SP := SP + 2;
+               Result (V);
+            end;
 
          when I_SXT =>
-            null;
+            Result ((if This.N then 16#FFFF# else 0), Set_Flags => False);
+            This.Z := not This.N;
+            This.V := False;
 
          when I_MFPS =>
             Result (This.Get_PS, Set_Flags => False);
+
+         when I_SWAB =>
+            declare
+               Z : constant Word_16 := (Y mod 256) * 256 + Y / 256;
+            begin
+               Result (Z, Set_Flags => False);
+               This.N := Z mod 256 >= 128;
+               This.Z := Z mod 256 = 0;
+               This.V := False;
+               This.C := False;
+            end;
       end case;
       This.Current_Timing := This.Current_Timing + Timing;
    end Single_Operand;

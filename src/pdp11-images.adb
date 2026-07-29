@@ -47,7 +47,7 @@ package body Pdp11.Images is
             return Mnemonic
               & (if Rec.Word then "" else "B")
               & " " & Image (Rec.Dst);
-         when Unsized_Single_Operand_Instruction =>
+         when Unsized_Single_Operand_Instruction | I_SWAB =>
             return Mnemonic
               & " " & Image (Rec.Dst);
          when Register_Double_Operand_Instruction =>
@@ -131,6 +131,22 @@ package body Pdp11.Images is
       end return;
    end Octal_Image;
 
+   -----------------
+   -- Octal_Image --
+   -----------------
+
+   function Octal_Image (X : Word_8) return String is
+      Ds : constant String := "01234567";
+      It : Word_8 := X;
+   begin
+      return Image : String (1 .. 3) do
+         for Ch of reverse Image loop
+            Ch := Ds (Positive (It mod 8 + 1));
+            It := It / 8;
+         end loop;
+      end return;
+   end Octal_Image;
+
    --------------------
    -- Register_Image --
    --------------------
@@ -140,7 +156,7 @@ package body Pdp11.Images is
    begin
       return (if R = 7 then "pc"
               elsif R = 6 then "sp"
-              else ('r', Character'Val (48 + Natural (R))));
+              else ['r', Character'Val (48 + Natural (R))]);
    end Register_Image;
 
 end Pdp11.Images;

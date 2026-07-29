@@ -11,5 +11,9 @@ tags = ["emulator", "pdp11"]
 
 executables = ["pdp11-driver"]
 
+[build-switches]
+"*".ada_version = "ada2022"
+"development".contracts = "yes"
+
 [[depends-on]]
-wl_lib = "~0.1.1-dev"
+wl_lib = "~0.1.4"

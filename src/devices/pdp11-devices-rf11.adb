@@ -26,12 +26,12 @@ package body Pdp11.Devices.RF11 is
    type Register_Array is array (Register_Address) of Word_16;
 
    Read_Mask : constant Register_Array :=
-                 (0      => 2#1111_1110_1111_1110#,
-                  others => 8#177_777#);
+                 [0      => 2#1111_1110_1111_1110#,
+                  others => 8#177_777#];
 
    Write_Mask : constant Register_Array :=
-                  (0      => 2#0000_0001_0111_1111#,
-                   others => 8#177_777#);
+                  [0      => 2#0000_0001_0111_1111#,
+                   others => 8#177_777#];
 
    type Disk_State is
      (Idle, Seeking, Transferring);
@@ -55,7 +55,7 @@ package body Pdp11.Devices.RF11 is
 
    type Instance is new Parent with
       record
-         Rs        : Register_Array := (others => 0);
+         Rs        : Register_Array := [others => 0];
          State     : Disk_State := Idle;
          Transfer  : Transfer_Type := No_Operation;
          Wait_Time : Pdp11.ISA.Microsecond_Duration := 0.0;
@@ -161,7 +161,7 @@ package body Pdp11.Devices.RF11 is
          Base     => Base_Address,
          Bound    => Bound_Address,
          Bus      => Pdp11.Addressable.Addressable_Reference (Bus),
-         Path     => (others => ' '),
+         Path     => [others => ' '],
          others   => <>);
    begin
       This.Path (1 .. Path'Length) := Path;

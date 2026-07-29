@@ -63,7 +63,7 @@ package body Pdp11.Devices.RAM is
          Base     => Address_Type (Base),
          Bound    => Address_Type (Base + Bytes - 1),
          Last     => Address_Type (Bytes - 1),
-         M        => (others => 0));
+         M        => [others => 0]);
    end Load;
 
    ----------------

@@ -23,6 +23,12 @@ package Pdp11.ISA is
       return Boolean
    is (Operand.Mode = Register_Mode and then not Operand.Deferred);
 
+   function Has_Immediate_Word
+     (Operand : Operand_Type)
+      return Boolean
+   is ((Operand.Mode = Autoincrement_Mode and then Operand.Register = 7)
+       or else Operand.Mode = Index_Mode);
+
    Immediate_Operand : constant Operand_Type :=
                          Operand_Type'
                            (Mode     => Autoincrement_Mode,
@@ -46,7 +52,7 @@ package Pdp11.ISA is
       I_CLR, I_COM, I_INC, I_DEC, I_NEG, I_ADC, I_SBC, I_TST,
       I_ROR, I_ROL, I_ASR, I_ASL,
       I_MARK, I_MFPI, I_MTPI, I_SXT,
-      I_MTPS, I_MFPD, I_MTPD, I_MFPS,
+      I_MTPS, I_MFPD, I_MTPD, I_MFPS, I_SWAB,
       I_BR, I_BEQ, I_BLT, I_BLE,
       I_BMI, I_BLOS, I_BVS, I_BCS,
       I_BNE, I_BGE, I_BGT,
@@ -68,7 +74,7 @@ package Pdp11.ISA is
      Instruction_Type range I_MUL .. I_XOR;
 
    subtype Single_Operand_Instruction is
-     Instruction_Type range I_CLR .. I_MFPS;
+     Instruction_Type range I_CLR .. I_SWAB;
 
    subtype Sized_Single_Operand_Instruction is
      Instruction_Type range I_CLR .. I_ASL;
@@ -77,7 +83,7 @@ package Pdp11.ISA is
      Instruction_Type range I_MARK .. I_MFPS;
 
    subtype Operand_Instruction is
-     Instruction_Type range I_MOV .. I_MFPS;
+     Instruction_Type range I_MOV .. I_SWAB;
 
    subtype Branch_Instruction is
      Instruction_Type range I_BR .. I_BCC;
@@ -86,7 +92,7 @@ package Pdp11.ISA is
      Instruction_Type range I_HALT .. I_TRAP;
 
    subtype Floating_Point_Instruction is
-     Instruction_Type range I_MULF .. I_NEGF;
+     Instruction_Type range I_MULF .. I_INVF;
 
    subtype Floating_Point_F1 is
      Floating_Point_Instruction range I_MULF .. I_DIVF;
@@ -104,7 +110,7 @@ package Pdp11.ISA is
    function Has_Source_Operand
      (Instruction : Instruction_Type)
       return Boolean
-   is (Instruction in Double_Operand_Instruction);
+   is (Instruction in Double_Operand_Instruction | Floating_Point_F1);
 
    function Has_Source_Register
      (Instruction : Instruction_Type)
@@ -118,8 +124,11 @@ package Pdp11.ISA is
       return Boolean
    is (Instruction in Double_Operand_Instruction
          | Sized_Single_Operand_Instruction
-         | Unsized_Single_Operand_Instruction
-         | I_JSR | I_JMP);
+           | Unsized_Single_Operand_Instruction
+             | I_SWAB | I_JSR | I_JMP
+               | Floating_Point_F1
+                 | Floating_Point_F2
+                   | I_INVF);
 
    function Has_Branch_Operand
      (Instruction : Instruction_Type)

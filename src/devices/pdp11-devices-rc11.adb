@@ -10,7 +10,7 @@ package body Pdp11.Devices.RC11 is
 
    type Instance is new Parent with
       record
-         Rs           : Register_Array := (others => 0);
+         Rs           : Register_Array := [others => 0];
          Waiting      : Boolean := False;
          Time_To_Intr : Pdp11.ISA.Microsecond_Duration := 0.0;
          Elapsed      : Pdp11.ISA.Microsecond_Duration := 0.0;
