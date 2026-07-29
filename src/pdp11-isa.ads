@@ -35,6 +35,11 @@ package Pdp11.ISA is
                             Deferred => False,
                             Register => 7);
 
+   function Is_Immediate_Operand
+     (Operand : Operand_Type)
+      return Boolean
+   is (Operand = Immediate_Operand);
+
    function Register_Mode
      (Index : Register_Index;
       Deferred : Boolean := False)

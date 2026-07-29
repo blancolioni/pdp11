@@ -33,7 +33,7 @@ package body Pdp11.Devices.Plugins is
          Base      => Base,
          Bound     => Base + Address_Type (Storage_Bound),
          Ref       => Ref,
-         Registers => [others => 0]);
+         Registers => (others => 0));
    end Load;
 
    ----------------
