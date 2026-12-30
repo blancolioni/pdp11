@@ -16,7 +16,7 @@ jobs:
       uses: actions/checkout@v3
 
     - name: Set up alire
-      uses: alire-project/setup-alire@v2
+      uses: alire-project/setup-alire@v6.0.0
 
     - name: Build      
       run: alr build
