@@ -28,6 +28,26 @@ package body Pdp11.Devices.RAM is
       Address : Address_Type;
       Value   : Word_8);
 
+   ------------
+   -- Create --
+   ------------
+
+   function Create
+     (Base  : Address_Type;
+      Bound : Address_Type)
+      return Reference
+   is
+   begin
+      return new Instance'
+        (Pdp11.Devices.Parent with
+           Priority => <>,
+         Vector   => <>,
+         Base     => Base,
+         Bound    => Bound,
+         Last     => Bound - Base,
+         M        => [others => 0]);
+   end Create;
+
    ----------------
    -- Get_Word_8 --
    ----------------
@@ -56,14 +76,9 @@ package body Pdp11.Devices.RAM is
       Bytes : constant Word_16 := Command.Argument (2);
 
    begin
-      return new Instance'
-        (Pdp11.Devices.Parent with
-           Priority => <>,
-         Vector   => <>,
-         Base     => Address_Type (Base),
-         Bound    => Address_Type (Base + Bytes - 1),
-         Last     => Address_Type (Bytes - 1),
-         M        => [others => 0]);
+      return Create
+        (Base  => Address_Type (Base),
+         Bound => Address_Type (Base + Bytes - 1));
    end Load;
 
    ----------------

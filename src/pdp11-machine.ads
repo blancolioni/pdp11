@@ -1,5 +1,6 @@
 private with Ada.Calendar;
 private with Ada.Containers.Doubly_Linked_Lists;
+private with Ada.Strings.Unbounded;
 
 with Pdp11.ISA;
 
@@ -29,6 +30,14 @@ package Pdp11.Machine is
 
    procedure Execute_Next_Instruction
      (This : in out Instance'Class);
+   --  After a WAIT, pass a microsecond instead, until an interrupt. Raises
+   --  one of the exceptions above, or Bad_Address, if the program fails.
+
+   type Fault_Type is
+     (No_Fault, Halt_Instruction, Illegal_Instruction, Bus_Error,
+      Divide_By_Zero, Arithmetic_Error);
+   --  Why a machine stopped. Arithmetic_Error is a floating point overflow,
+   --  or an operand that is not a number.
 
    procedure Execute_Quantum
      (This    : in out Instance'Class;
@@ -38,6 +47,23 @@ package Pdp11.Machine is
      (This : in out Instance'Class;
       Quantum : ISA.Microsecond_Duration;
       Used    : out ISA.Microsecond_Duration);
+   --  Run for Quantum of the machine's own time, waiting included. The last
+   --  instruction may take it a little over. A failing program raises
+   --  nothing: it leaves a fault, and the machine then does nothing until
+   --  Clear_Fault.
+
+   function Fault (This : Instance'Class) return Fault_Type;
+
+   function Fault_Message (This : Instance'Class) return String;
+   --  What went wrong and where, or "" without a fault
+
+   procedure Clear_Fault (This : in out Instance'Class);
+   --  Let the machine run again, from the present value of R7. Memory and
+   --  registers are as the fault left them.
+
+   procedure Set_Limit_Speed (Enabled : Boolean);
+   --  Whether all machines slow down to the speed of the real one. Off by
+   --  default.
 
    procedure Start
      (This : in out Instance'Class);
@@ -121,6 +147,8 @@ private
          Start_Time          : Ada.Calendar.Time;
          Start_Clock         : ISA.Microsecond_Duration;
          Memory              : Pdp11.Addressable.Memory.Memory_Reference;
+         Fault               : Fault_Type := No_Fault;
+         Fault_Text          : Ada.Strings.Unbounded.Unbounded_String;
       end record;
 
    overriding procedure Clear_Devices
@@ -184,5 +212,11 @@ private
      (This : Instance'Class)
       return ISA.Microsecond_Duration
    is (This.Clock);
+
+   function Fault (This : Instance'Class) return Fault_Type
+   is (This.Fault);
+
+   function Fault_Message (This : Instance'Class) return String
+   is (Ada.Strings.Unbounded.To_String (This.Fault_Text));
 
 end Pdp11.Machine;

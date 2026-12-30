@@ -1,0 +1,26 @@
+name = "pdp11_tests"
+description = "Tests for the pdp11 emulator"
+version = "0.1.0-dev"
+
+authors = ["Fraser Wilson"]
+maintainers = ["Fraser Wilson <fraser@thewhitelion.eu>"]
+maintainers-logins = ["blancolioni"]
+licenses = "GPL-3.0-or-later"
+
+executables = ["pdp11_tests"]
+
+[build-profiles]
+"*" = "development"
+
+[build-switches]
+"*".ada_version = "ada2022"
+Development.Runtime_Checks = "Everything"
+"*".Style_Checks = "yes"
+development.contracts = "yes"
+"*".compile_checks = "errors"
+
+[[depends-on]]
+pdp11 = "*"
+
+[[pins]]
+pdp11 = { path = ".." }

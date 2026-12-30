@@ -11,6 +11,8 @@ tags = ["emulator", "pdp11"]
 
 executables = ["pdp11-driver"]
 
+project-files = ["pdp11.gpr", "pdp11_driver.gpr"]
+
 [build-switches]
 "*".ada_version = "ada2022"
 "development".contracts = "yes"

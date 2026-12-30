@@ -1,7 +1,4 @@
-with Ada.Text_IO;
-
 with Pdp11.Images;
-with Pdp11.Options;
 
 package body Pdp11.Addressable.Memory is
 
@@ -26,14 +23,6 @@ package body Pdp11.Addressable.Memory is
          end if;
          Index := Index + 1;
       end loop;
-
-      if not Pdp11.Options.Quiet then
-         Ada.Text_IO.Put_Line
-           ("Device" & Index'Image & ": " & Device.Name & " at "
-            & Pdp11.Images.Hex_Image (Word_16 (Device.Base))
-            & "-"
-            & Images.Hex_Image (Word_16 (Device.Bound)));
-      end if;
 
       This.Installed_Devices (Index) :=
         Device_Record'

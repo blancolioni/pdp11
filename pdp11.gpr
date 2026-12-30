@@ -1,11 +1,19 @@
 with "config/pdp11_config.gpr";
 project Pdp11 is
 
+   for Library_Name use "Pdp11";
+   for Library_Version use
+     project'Library_Name & ".so." & Pdp11_Config.Crate_Version;
+
    for Source_Dirs use ("src/");
    for Object_Dir use "obj/" & Pdp11_Config.Build_Profile;
    for Create_Missing_Dirs use "True";
-   for Exec_Dir use "bin";
-   for Main use ("pdp11-driver.adb");
+   for Library_Dir use "lib";
+
+   type Library_Type_Type is ("relocatable", "static", "static-pic");
+   Library_Type : Library_Type_Type :=
+     external ("PDP11_LIBRARY_TYPE", external ("LIBRARY_TYPE", "static"));
+   for Library_Kind use Library_Type;
 
    package Compiler is
       for Default_Switches ("Ada") use Pdp11_Config.Ada_Compiler_Switches;

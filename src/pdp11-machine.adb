@@ -2,10 +2,8 @@ with Ada.Exceptions;
 with Ada.Numerics.Generic_Elementary_Functions;
 --  with Ada.Text_IO;
 
-with Pdp11.Conversions;
 with Pdp11.Images;                     use Pdp11.Images;
 with Pdp11.Logger;
-with Pdp11.Options;
 
 package body Pdp11.Machine is
 
@@ -22,6 +20,18 @@ package body Pdp11.Machine is
    function Clock_Image (This : Instance'Class) return String;
 
    procedure Next (This : in out Instance'Class);
+
+   procedure Idle (This : in out Instance'Class);
+   --  Pass a microsecond while waiting for an interrupt
+
+   procedure Set_Fault
+     (This       : in out Instance'Class;
+      Fault      : Fault_Type;
+      Occurrence : Ada.Exceptions.Exception_Occurrence);
+
+   function Finite (X : Float_32) return Float_32;
+   --  X, or Constraint_Error if it is an infinity or not a number. A build
+   --  with validity checks may find that out sooner, with the same exception.
 
    function Get_Operand_Value
      (This    : in out Instance'Class;
@@ -83,6 +93,11 @@ package body Pdp11.Machine is
 
    --  arithmetic V and C flags; Src/Dst are the operand values and
    --  Result the modular sum or difference
+
+   procedure Set_Float_Flags
+     (This : in out Instance'Class;
+      Z, N : Boolean);
+   --  Also clears V and C, so that signed branches work after CMPF
 
    procedure Set_Add_VC
      (This             : in out Instance'Class;
@@ -268,6 +283,17 @@ package body Pdp11.Machine is
       return Img;
    end Clock_Image;
 
+   -----------------
+   -- Clear_Fault --
+   -----------------
+
+   procedure Clear_Fault (This : in out Instance'Class) is
+   begin
+      This.Fault := No_Fault;
+      This.Fault_Text := Ada.Strings.Unbounded.Null_Unbounded_String;
+      This.Waiting := False;
+   end Clear_Fault;
+
    ------------
    -- Create --
    ------------
@@ -422,6 +448,11 @@ package body Pdp11.Machine is
          This.Clock := 0.0;
       end if;
 
+      if This.Waiting then
+         This.Idle;
+         return;
+      end if;
+
       declare
          Start : constant Microsecond_Duration := This.Clock;
       begin
@@ -453,13 +484,6 @@ package body Pdp11.Machine is
          end;
       end if;
 
-      while This.Waiting loop
-         This.Clock := This.Clock + 1.0;
-         for Device of This.Devices loop
-            Device.Tick (1.0, This'Unchecked_Access);
-         end loop;
-      end loop;
-
    end Execute_Next_Instruction;
 
    ---------------------
@@ -488,26 +512,48 @@ package body Pdp11.Machine is
       Start_Clock : Microsecond_Duration;
       End_Clock   : Microsecond_Duration;
    begin
-      Trace_Execution := Pdp11.Options.Trace;
-
       Start_Clock := This.Clock;
       End_Clock   := This.Clock + Quantum;
 
       This.Start_Time := Ada.Calendar.Clock;
       This.Start_Clock := This.Clock;
 
-      while This.Clock < End_Clock loop
-         This.Execute_Next_Instruction;
-      end loop;
+      begin
+         while This.Fault = No_Fault and then This.Clock < End_Clock loop
+            if This.Waiting and then This.Devices.Is_Empty then
+               --  Nothing can interrupt it before the quantum ends
+               This.Clock := End_Clock;
+            else
+               This.Execute_Next_Instruction;
+            end if;
+         end loop;
+      exception
+         when E : Halted =>
+            This.Set_Fault (Halt_Instruction, E);
+         when E : ISA_Error =>
+            This.Set_Fault (Illegal_Instruction, E);
+         when E : Pdp11.Addressable.Bad_Address =>
+            This.Set_Fault (Bus_Error, E);
+         when E : Division_By_Zero =>
+            This.Set_Fault (Divide_By_Zero, E);
+         when E : Constraint_Error =>
+            This.Set_Fault (Arithmetic_Error, E);
+      end;
 
       Used := This.Clock - Start_Clock;
-
-   exception
-      when E : Pdp11.Addressable.Bad_Address =>
-         Pdp11.Logger.Put_Line
-           (Ada.Exceptions.Exception_Message (E));
-         Used := This.Clock - Start_Clock;
    end Execute_Quantum;
+
+   ------------
+   -- Finite --
+   ------------
+
+   function Finite (X : Float_32) return Float_32 is
+   begin
+      if not X'Valid then
+         raise Constraint_Error with "floating point overflow";
+      end if;
+      return X;
+   end Finite;
 
    -----------------
    -- Flags_Image --
@@ -538,9 +584,6 @@ package body Pdp11.Machine is
    is
       use Pdp11.ISA;
 
-      procedure Set_Flags
-        (Value : Float_32);
-
       procedure Operate
         (Src : Float_32;
          Dst : in out Float_32);
@@ -560,39 +603,34 @@ package body Pdp11.Machine is
 
          case Instruction is
             when I_MULF =>
-               Dst := Dst * Src;
+               Dst := Finite (Dst * Src);
             when I_MODF =>
+               if Integer (Src) = 0 then
+                  raise Division_By_Zero;
+               end if;
                Dst := Float_32 (Integer (Dst) mod Integer (Src));
             when I_ADDF =>
-               Dst := Dst + Src;
+               Dst := Finite (Dst + Src);
             when I_LDF =>
                Dst := Src;
             when I_SUBF =>
-               Dst := Dst - Src;
+               Dst := Finite (Dst - Src);
             when I_CMPF =>
-               Set_Flags (Dst - Src);
+               --  Like CMP, and unlike SUBF: the source comes first
+               This.Set_Float_Flags (Z => Src = Dst, N => Src < Dst);
             when I_STF =>
                pragma Assert (False, "STF should have been handled elsewhere");
             when I_DIVF =>
-               Dst := Dst / Src;
+               if Src = 0.0 then
+                  raise Division_By_Zero;
+               end if;
+               Dst := Finite (Dst / Src);
          end case;
 
          if Instruction /= I_CMPF then
-            Set_Flags (Dst);
+            This.Set_Float_Flags (Z => Dst = 0.0, N => Dst < 0.0);
          end if;
       end Operate;
-
-      ---------------
-      -- Set_Flags --
-      ---------------
-
-      procedure Set_Flags
-        (Value : Float_32)
-      is
-      begin
-         This.Z := Value = 0.0;
-         This.N := Value < 0.0;
-      end Set_Flags;
 
    begin
       if Operand.Mode = Register_Mode and then not Operand.Deferred then
@@ -646,7 +684,12 @@ package body Pdp11.Machine is
          when I_CLRF =>
             This.Set_Float_Operand_Value (Operand, 0.0);
          when I_TSTF =>
-            null;
+            declare
+               X : constant Float_32 :=
+                     This.Get_Float_Operand_Value (Operand);
+            begin
+               This.Set_Float_Flags (Z => X = 0.0, N => X < 0.0);
+            end;
          when I_ABSF =>
             declare
                procedure Update (X : in out Float_32);
@@ -724,7 +767,7 @@ package body Pdp11.Machine is
             V  : Float_32;
          begin
             This.Get_Float_32 (A, V);
-            return V;
+            return Finite (V);
          end;
       end if;
    end Get_Float_Operand_Value;
@@ -886,33 +929,13 @@ package body Pdp11.Machine is
          return This.VRs (V_Register_Index (Operand.Register));
       else
          declare
-            A  : Address_Type :=
-                   This.Get_Operand_Address (Operand, 4);
-            X  : Float_32;
-            Y  : Float_32;
-            Z  : Float_32;
+            A       : constant Address_Type :=
+                        This.Get_Operand_Address (Operand, 12);
+            X, Y, Z : Float_32;
          begin
             This.Get_Float_32 (A, X);
-            if Operand.Mode in Autodecrement_Mode | Autoincrement_Mode
-              and then not Operand.Deferred
-            then
-               A := This.Get_Operand_Address (Operand, 4);
-            else
-               A := A + 4;
-            end if;
-
-            This.Get_Float_32 (A, Y);
-
-            if Operand.Mode in Autodecrement_Mode | Autoincrement_Mode
-              and then not Operand.Deferred
-            then
-               A := This.Get_Operand_Address (Operand, 4);
-            else
-               A := A + 4;
-            end if;
-
-            This.Get_Float_32 (A, Z);
-
+            This.Get_Float_32 (A + 4, Y);
+            This.Get_Float_32 (A + 8, Z);
             return (X, Y, Z);
          end;
       end if;
@@ -943,6 +966,18 @@ package body Pdp11.Machine is
    begin
       This.Memory.Get_Word_16 (Address, Value);
    end Get_Word_16;
+
+   ----------
+   -- Idle --
+   ----------
+
+   procedure Idle (This : in out Instance'Class) is
+   begin
+      This.Clock := ISA."+" (This.Clock, 1.0);
+      for Device of This.Devices loop
+         Device.Tick (1.0, This'Unchecked_Access);
+      end loop;
+   end Idle;
 
    ---------------
    -- Interrupt --
@@ -1473,26 +1508,7 @@ package body Pdp11.Machine is
          return;
       end if;
 
-      declare
-         W32 : constant Word_32 :=
-           Conversions.As_Word_32 (Value);
-         Lo  : constant Word_16 := Word_16 (W32 mod 65536);
-         Hi  : constant Word_16 := Word_16 (W32 / 65536);
-         A   : Address_Type := This.Get_Operand_Address (Operand, True);
-      begin
-
-         This.Set_Word_16 (A, Lo);
-
-         if Operand.Mode in Autodecrement_Mode | Autoincrement_Mode
-           and then not Operand.Deferred
-         then
-            A := This.Get_Operand_Address (Operand, True);
-         else
-            A := A + 2;
-         end if;
-
-         This.Set_Word_16 (A, Hi);
-      end;
+      This.Set_Float_32 (This.Get_Operand_Address (Operand, 4), Value);
    end Set_Float_Operand_Value;
 
    ------------------------
@@ -1507,6 +1523,49 @@ package body Pdp11.Machine is
    begin
       This.ACs (Register) := Value;
    end Set_Float_Register;
+
+   ---------------
+   -- Set_Fault --
+   ---------------
+
+   procedure Set_Fault
+     (This       : in out Instance'Class;
+      Fault      : Fault_Type;
+      Occurrence : Ada.Exceptions.Exception_Occurrence)
+   is
+      Message : constant String :=
+                  Ada.Exceptions.Exception_Message (Occurrence);
+   begin
+      This.Fault := Fault;
+      This.Fault_Text :=
+        Ada.Strings.Unbounded.To_Unbounded_String
+          (Message & " (PC " & Octal_Image (This.Rs (7)) & ")");
+      Pdp11.Logger.Put_Line (Message);
+   end Set_Fault;
+
+   ---------------------
+   -- Set_Float_Flags --
+   ---------------------
+
+   procedure Set_Float_Flags
+     (This : in out Instance'Class;
+      Z, N : Boolean)
+   is
+   begin
+      This.Z := Z;
+      This.N := N;
+      This.V := False;
+      This.C := False;
+   end Set_Float_Flags;
+
+   ---------------------
+   -- Set_Limit_Speed --
+   ---------------------
+
+   procedure Set_Limit_Speed (Enabled : Boolean) is
+   begin
+      Limit_Speed := Enabled;
+   end Set_Limit_Speed;
 
    ------------
    -- Set_NZ --
@@ -1653,31 +1712,12 @@ package body Pdp11.Machine is
          This.VRs (V_Register_Index (Operand.Register)) := Value;
       else
          declare
-            A  : Address_Type :=
-                   This.Get_Operand_Address (Operand, 4);
+            A : constant Address_Type :=
+                  This.Get_Operand_Address (Operand, 12);
          begin
             This.Set_Float_32 (A, Value.X);
-
-            if Operand.Mode in Autodecrement_Mode | Autoincrement_Mode
-              and then not Operand.Deferred
-            then
-               A := This.Get_Operand_Address (Operand, 4);
-            else
-               A := A + 4;
-            end if;
-
-            This.Set_Float_32 (A, Value.Y);
-
-            if Operand.Mode in Autodecrement_Mode | Autoincrement_Mode
-              and then not Operand.Deferred
-            then
-               A := This.Get_Operand_Address (Operand, 4);
-            else
-               A := A + 4;
-            end if;
-
-            This.Set_Float_32 (A, Value.Z);
-
+            This.Set_Float_32 (A + 4, Value.Y);
+            This.Set_Float_32 (A + 8, Value.Z);
          end;
       end if;
    end Set_Vector_Operand_Value;
@@ -1954,7 +1994,6 @@ package body Pdp11.Machine is
       This.Start_Time := Ada.Calendar.Clock;
       This.Start_Clock := This.Clock;
       This.Started := True;
-      Limit_Speed := Pdp11.Options.Limit_Speed;
       loop
          This.Execute_Next_Instruction;
       end loop;
@@ -1999,19 +2038,12 @@ package body Pdp11.Machine is
       else
          declare
             A : constant Address_Type :=
-                  This.Get_Operand_Address (Operand, True);
+                  This.Get_Operand_Address (Operand, 4);
             X : Float_32;
          begin
             This.Get_Float_32 (A, X);
             Update (X);
             This.Set_Float_32 (A, X);
-            if (Operand.Mode = Autoincrement_Mode
-                or else Operand.Mode = Autodecrement_Mode)
-              and then not Operand.Deferred
-            then
-               This.Rs (Operand.Register) :=
-                 This.Rs (Operand.Register) + 2;
-            end if;
          end;
       end if;
    end Update_Float_Operand_Value;
@@ -2058,20 +2090,20 @@ package body Pdp11.Machine is
    begin
       case Instruction is
          when I_ADDV =>
-            Dst.X := Dst.X + Src.X;
-            Dst.Y := Dst.Y + Src.Y;
-            Dst.Z := Dst.Z + Src.Z;
+            Dst.X := Finite (Dst.X + Src.X);
+            Dst.Y := Finite (Dst.Y + Src.Y);
+            Dst.Z := Finite (Dst.Z + Src.Z);
          when I_SUBV =>
-            Dst.X := Dst.X - Src.X;
-            Dst.Y := Dst.Y - Src.Y;
-            Dst.Z := Dst.Z - Src.Z;
+            Dst.X := Finite (Dst.X - Src.X);
+            Dst.Y := Finite (Dst.Y - Src.Y);
+            Dst.Z := Finite (Dst.Z - Src.Z);
          when I_ABSV =>
             Dst_F :=
-              Sqrt (Src.X ** 2 + Src.Y ** 2 + Src.Z ** 2);
+              Sqrt (Finite (Src.X ** 2 + Src.Y ** 2 + Src.Z ** 2));
          when I_MULFV =>
-            Dst.X := Dst.X * Src_F;
-            Dst.Y := Dst.Y * Src_F;
-            Dst.Z := Dst.Z * Src_F;
+            Dst.X := Finite (Dst.X * Src_F);
+            Dst.Y := Finite (Dst.Y * Src_F);
+            Dst.Z := Finite (Dst.Z * Src_F);
       end case;
    end Vector_Format_2;
 
@@ -2095,8 +2127,11 @@ package body Pdp11.Machine is
          when I_NORMV =>
             declare
                D : constant Float_32 :=
-                     Sqrt (Dst.X ** 2 + Dst.Y ** 2 + Dst.Z ** 2);
+                     Sqrt (Finite (Dst.X ** 2 + Dst.Y ** 2 + Dst.Z ** 2));
             begin
+               if D = 0.0 then
+                  raise Division_By_Zero;
+               end if;
                Dst := (Dst.X / D, Dst.Y / D, Dst.Z / D);
             end;
       end case;

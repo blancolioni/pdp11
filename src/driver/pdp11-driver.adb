@@ -18,6 +18,9 @@ with Pdp11.Tests;
 with Pdp11.Tools;
 
 procedure Pdp11.Driver is
+
+   use type Pdp11.Machine.Fault_Type;
+
    Machine  : Pdp11.Machine.Instance;
 
    function Ask (Prompt : String) return String;
@@ -88,6 +91,8 @@ begin
                  then Word_16 (Pdp11.Options.Start)
                  else Pdp11.Config.Get_Config ("start"));
 
+      Device_Count : Natural := 0;
+
       procedure Install_Device
         (Command : String);
 
@@ -102,6 +107,14 @@ begin
                     Pdp11.Devices.Loader.Load (Command, Memory);
       begin
          Machine.Add_Device (Device);
+         Device_Count := Device_Count + 1;
+         if not Pdp11.Options.Quiet then
+            Ada.Text_IO.Put_Line
+              ("Device" & Device_Count'Image & ": " & Device.Name & " at "
+               & Pdp11.Images.Hex_Image (Word_16 (Device.Base))
+               & "-"
+               & Pdp11.Images.Hex_Image (Word_16 (Device.Bound)));
+         end if;
       end Install_Device;
 
    begin
@@ -119,14 +132,27 @@ begin
       Machine.Set_Register (7, Start);
    end;
 
+   if Pdp11.Options.Trace then
+      Pdp11.Machine.Start_Trace;
+   end if;
+
    if Pdp11.Options.Execute then
       begin
          if Pdp11.Options.Time_Limit = 0 then
+            Pdp11.Machine.Set_Limit_Speed (Pdp11.Options.Limit_Speed);
             Machine.Start;
          else
             Machine.Execute_Quantum
               (Pdp11.ISA.Microsecond_Duration
                  (Pdp11.Options.Time_Limit));
+            if Machine.Fault /= Pdp11.Machine.No_Fault
+              and then not (Pdp11.Options.Quiet
+                            and then Machine.Fault
+                                     = Pdp11.Machine.Halt_Instruction)
+            then
+               Ada.Text_IO.New_Line;
+               Ada.Text_IO.Put_Line (Machine.Fault_Message);
+            end if;
          end if;
       exception
          when Pdp11.Machine.Halted =>
