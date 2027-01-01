@@ -462,9 +462,13 @@ package body Pdp11.Machine is
             Finish  : constant Microsecond_Duration := This.Clock;
             Elapsed : constant Microsecond_Duration := Finish - Start;
          begin
-            for Device of This.Devices loop
-               Device.Tick (Elapsed, This'Unchecked_Access);
-            end loop;
+            --  A loop over a list takes longer than most instructions, even if
+            --  the list is empty
+            if not This.Devices.Is_Empty then
+               for Device of This.Devices loop
+                  Device.Tick (Elapsed, This'Unchecked_Access);
+               end loop;
+            end if;
          end;
       end;
 
